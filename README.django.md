@@ -186,3 +186,44 @@ The service preserves the routes and response shapes consumed by `am-core`:
 
 The retired aiohttp registration/login API and the unauthenticated `/telegram/admin` endpoint are not part of the
 public API.
+
+## Editorial news cards
+
+`GET /news/feed` returns the ordered ParsedItem card projection for Core.
+`limit` accepts 1–100. The optional `locale` accepts `uk`, `en` or `es`.
+Unlabelled entries belong to `BUGAGA_NEWS_DEFAULT_LOCALE`. A card includes an
+ISO 8601 timestamp, its stable `parsed:<id>`, locale, kind, title, plain-text
+description, URL, optional photo and its own resume cursor. `next_cursor`
+continues from the last scanned row. Invalid JSON, absent dates, missing titles
+and unsafe links are skipped. The legacy list keeps its date format and page
+links.
+
+`BUGAGA_NEWS_HOSTS` contains exact trusted hostnames for canonical summaries
+and sitemap links. Summary cards use the existing ParsedItem link to News.
+The detail reader sanitizes archived HTML at the response boundary. It retains
+the existing News rows and response keys.
+
+### Local Markdown preview
+
+Set `BUGAGA_MARKDOWN_PROTOTYPE=true` in development settings and open
+`/admin/legacy/news/markdown-preview/` with a staff session. To exercise Crepe,
+point `BUGAGA_CREPE_STATIC_DIR` at a local copy of the Core build output
+containing `j-rich-text.js`, `j-rich-text.css` and `design-system.css`.
+Rendering uses Bugaga's Python Markdown with tables and fenced code, followed
+by the same HTML sanitizer as the detail reader. The exact source is kept for
+the author in the existing Django session. The prototype performs no write
+to News or ParsedItem and requires no new database migration.
+
+For a future production integration, source requires an owner-approved storage
+contract and parity decisions for footnotes, AgroMega components, image
+uploads and the shared browser/server grammar. The existing editor and summary
+worker still use their current write workflow.
+
+### Дизайн-система
+
+The local prototype loads the same shared `ag-rich-text`, `ag-field`,
+`ag-btn`, `ag-prose` and `--ag-*` styles as Core. The source control and preview
+use visible labels, standard focus, and announced validation messages. Check
+the textarea, source toggle, preview and long table at a narrow viewport.
+The optional static asset directory is local to Bugaga, so it can render and
+preview while the Core service is unavailable.

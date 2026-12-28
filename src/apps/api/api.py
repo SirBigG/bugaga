@@ -8,6 +8,9 @@ from ninja.errors import HttpError
 
 from apps.legacy.models import Advert, News, ParsedItem
 
+from .feed import FeedPage, is_internal_url, news_cards, web_url
+from .news_markup import clean_news_html
+
 api = NinjaAPI(title="AgroMega Parser API", version="1.0.0", docs_url="/docs")
 PAGE_SIZE = 20
 
@@ -73,9 +76,14 @@ def news_sitemap(request):
     items = []
     for row in ParsedItem.objects.filter(data__contains="https://agromega.in.ua").order_by("-created"):
         data = _json_object(row.data)
-        if data.get("link"):
+        if is_internal_url(web_url(data.get("link"))):
             items.append({"loc": data["link"], "lastmod": row.created.isoformat() if row.created else ""})
     return {"items": items}
+
+
+@api.get("/news/feed", tags=["public"], response=FeedPage)
+def news_feed(request, limit: int = 20, cursor: str | None = None, locale: str = ""):
+    return news_cards(_json_object, locale=locale, cursor=cursor, limit=limit)
 
 
 @api.get("/news/{uid}", tags=["public"])
@@ -85,7 +93,7 @@ def news_detail(request, uid: int):
         raise HttpError(404, "News item not found")
     return {
         "title": row.title,
-        "description": row.description,
+        "description": clean_news_html(row.description),
         "image": row.image,
         "created": row.created.isoformat() if row.created else None,
     }

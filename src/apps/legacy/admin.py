@@ -1,8 +1,14 @@
+from django.conf import settings
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.forms import Textarea
+from django.http import Http404
+from django.template.response import TemplateResponse
+from django.urls import path
 
 from apps.accounts.admin import oidc_admin_site
+from apps.api.news_markup import render_news_markdown
 
 from .models import (
     Advert,
@@ -82,6 +88,39 @@ class NewsAdmin(EditableWithoutDeleteAdmin):
     list_display = ("id", "title", "created")
     search_fields = ("title", "description")
     formfield_overrides = {models.TextField: {"widget": Textarea(attrs={"rows": 30, "cols": 100})}}
+
+
+    def get_urls(self):
+        return [
+            path(
+                "markdown-preview/", self.admin_site.admin_view(self.markdown_preview),
+                name="legacy_news_markdown_preview",
+            ),
+        ] + super().get_urls()
+
+    def markdown_preview(self, request):
+        if not settings.DEBUG or not settings.BUGAGA_MARKDOWN_PROTOTYPE:
+            raise Http404
+        if not self.has_change_permission(request):
+            raise PermissionDenied
+        key = "bugaga_markdown_prototype"
+        source = request.session.get(key, "")
+        result = ""
+        error = ""
+        if request.method == "POST":
+            source = request.POST.get("markdown", "")
+            if len(source) > 100_000:
+                error = "Скоротіть Markdown до 100 000 символів."
+            else:
+                result = render_news_markdown(source)
+                request.session[key] = source
+        elif source:
+            result = render_news_markdown(source)
+        return TemplateResponse(request, "admin/legacy/news/markdown_preview.html", {
+            **self.admin_site.each_context(request), "title": "Попередній перегляд Markdown",
+            "source": source, "preview_html": result, "error": error,
+            "crepe_assets": bool(settings.BUGAGA_CREPE_STATIC_DIR),
+        })
 
 
 @admin.register(Advert, site=oidc_admin_site)

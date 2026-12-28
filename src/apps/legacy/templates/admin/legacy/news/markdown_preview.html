@@ -1,0 +1,33 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+{% block extrastyle %}
+    {{ block.super }}
+    {% if crepe_assets %}
+        <link rel="stylesheet" href="{% static 'agromega/design-system.css' %}">
+        <link rel="stylesheet" href="{% static 'agromega/j-rich-text.css' %}">
+        <script defer src="{% static 'agromega/j-rich-text.js' %}"></script>
+    {% endif %}
+{% endblock %}
+{% block content %}
+    <form method="post" class="ag-stack">
+        {% csrf_token %}
+        <div class="ag-field">
+            <label for="id_markdown" class="ag-label">Markdown новини</label>
+            <div class="ag-rich-text" data-rich-text data-mode="markdown" data-profile="editorial"
+                 data-label="Markdown новини" data-editor-unavailable="Текст доступний у режимі джерела">
+                <div data-rich-text-editor></div>
+                <textarea id="id_markdown" name="markdown" class="ag-input" rows="12"
+                          maxlength="100000">{{ source }}</textarea>
+                <div class="ag-rich-text__actions" hidden>
+                    <button type="button" class="ag-btn ag-btn--secondary" data-rich-text-source>Джерело</button>
+                </div>
+                <p class="ag-caption" aria-live="polite" data-rich-text-status></p>
+            </div>
+            {% if error %}<p class="ag-error" role="alert">{{ error }}</p>{% endif %}
+        </div>
+        <div><button type="submit" class="ag-btn ag-btn--primary">Переглянути</button></div>
+    </form>
+    {% if preview_html %}
+        <article class="ag-prose site-article-body">{{ preview_html|safe }}</article>
+    {% endif %}
+{% endblock %}

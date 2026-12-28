@@ -105,3 +105,55 @@ def test_sitemap_includes_only_agromega_links(client, category):
 
     assert response.status_code == 200
     assert [item["loc"] for item in response.json()["items"]] == ["https://agromega.in.ua/news/one"]
+
+
+@pytest.mark.django_db
+def test_news_feed_cursor_filters_language_and_skips_malformed_items(client):
+    now = timezone.now() - timedelta(seconds=1)
+    for index, (language, link) in enumerate((
+        ("es", "https://example.test/a"), (None, "https://agromega.in.ua/news/pidsumok-63.html"),
+        (None, "https://example.test/b"), (None, "javascript:alert(1)"),
+    )):
+        ParsedItem.objects.create(data=json.dumps({
+            "title": f"<b>News {index}</b>", "locale": language, "link": link,
+        }), hash=f"hash-{index}", created=now)
+    ParsedItem.objects.create(data="{invalid", hash="unknown", created=now)
+    first = client.get("/news/feed", {"locale": "uk", "limit": 1})
+    assert first.status_code == 200
+    assert first.json()["items"][0]["title"] == "News 2"
+    assert first.json()["items"][0]["locale"] is None
+    cursor = first.json()["items"][0]["cursor"]
+    second = client.get("/news/feed", {"locale": "uk", "limit": 1, "cursor": cursor})
+    assert second.json()["items"][0]["kind"] == "summary"
+    assert second.json()["items"][0]["url"].endswith("pidsumok-63.html")
+    assert client.get("/news/feed", {"locale": "es", "cursor": cursor}).status_code == 400
+    assert len(client.get("/news/feed", {"locale": "es"}).json()["items"]) == 1
+    assert len(client.get("/news").json()["items"]) == 5
+
+
+@pytest.mark.django_db
+def test_legacy_html_is_cleaned_at_read_without_rewriting_the_archive(client):
+    original = '<p onclick="oops()">Текст <a href="javascript:bad()">деталі</a></p><script>unexpected</script>'
+    news = News.objects.create(title="Архів", description=original, created=timezone.now())
+    result = client.get(f"/news/{news.pk}").json()
+    assert result["description"] == "<p>Текст <a>деталі</a></p>"
+    news.refresh_from_db()
+    assert news.description == original
+
+
+@pytest.mark.django_db
+def test_local_markdown_prototype_keeps_exact_source_and_requires_staff(client, settings, django_user_model):
+    settings.DEBUG = True
+    settings.BUGAGA_MARKDOWN_PROTOTYPE = True
+    url = "/admin/legacy/news/markdown-preview/"
+    assert client.get(url).status_code == 302
+    client.force_login(django_user_model.objects.create(username="prototype-editor", is_staff=True))
+    text = "## Українська\n\n| A | B |\n| -- | -- |\n| 0 | 10 |\n\n![Фото](/media/local.webp)"
+    preview = client.post(url, {"markdown": text})
+    assert preview.status_code == 200
+    assert b"<table>" in preview.content
+    assert b'<img src="/media/local.webp" alt="' in preview.content
+    assert client.get(url).context["source"] == text
+    assert News.objects.count() == 0
+    settings.BUGAGA_MARKDOWN_PROTOTYPE = False
+    assert client.get(url).status_code == 404
