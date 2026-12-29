@@ -10,6 +10,10 @@ TAGS = {
     "figure", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre",
     "s", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
 }
+TEXT_BOUNDARIES = {
+    "blockquote", "br", "caption", "dd", "div", "dl", "dt", "figure", "figcaption",
+    "h1", "h2", "h3", "h4", "h5", "h6", "hr", "li", "ol", "p", "pre", "table", "td", "th", "tr", "ul",
+}
 DROP = {"script", "style", "object", "iframe", "svg", "math", "template"}
 CLASSES = {"article-note", "important-note", "article-faq-item", "article-sources", "article-list"}
 NUMERIC_ATTRIBUTES = {
@@ -46,10 +50,7 @@ def _safe_url(value, *, image=False):
 def clean_news_html(value):
     fragment = _fragment(value)
     for node in list(fragment.iterdescendants()):
-        if not isinstance(node.tag, str):
-            node.getparent().remove(node)
-            continue
-        if node.tag in DROP:
+        if not isinstance(node.tag, str) or node.tag in DROP:
             node.drop_tree()
             continue
         if node.tag not in TAGS:
@@ -74,10 +75,17 @@ def clean_news_html(value):
     return html.tostring(fragment, encoding="unicode")[5:-6]
 
 
+def _text_parts(root):
+    for event, node in etree.iterwalk(root, events=("start", "end")):
+        if node.tag in TEXT_BOUNDARIES:
+            yield " "
+        yield (node.text if event == "start" else node.tail) or ""
+
+
 def plain_text(value, limit):
     if not isinstance(value, str):
         return ""
-    return " ".join(_fragment(clean_news_html(value)).text_content().split())[:limit]
+    return " ".join("".join(_text_parts(_fragment(clean_news_html(value)))).split())[:limit]
 
 
 def render_news_markdown(source):

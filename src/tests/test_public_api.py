@@ -187,3 +187,29 @@ def test_local_markdown_prototype_keeps_exact_source_and_requires_staff(client, 
     assert News.objects.count() == 0
     settings.BUGAGA_MARKDOWN_PROTOTYPE = False
     assert client.get(url).status_code == 404
+
+
+@pytest.mark.django_db
+def test_archived_comments_keep_surrounding_text_in_detail_and_feed(client):
+    from apps.api.news_markup import clean_news_html
+
+    original = '<!-- note -->А<p>Вес<!-- note --><em>на<!-- note -->!</em><!-- note --></p><p>2026<br>рік</p>'
+    expected = 'А<p>Вес<em>на!</em></p><p>2026<br>рік</p>'
+    now = timezone.now()
+    news = News.objects.create(title="Архів", description=original, created=now)
+    item = ParsedItem.objects.create(
+        data=json.dumps({"title": "Архів", "link": "https://example.test/older", "description": original}),
+        hash="archived-comments", created=now,
+    )
+
+    detail = client.get(f"/news/{news.pk}")
+    assert detail.status_code == 200
+    assert detail.json()["description"] == expected
+    assert clean_news_html(expected) == expected
+    feed = client.get("/news/feed")
+    assert feed.status_code == 200
+    assert feed.json()["items"][0]["description"] == "А Весна! 2026 рік"
+    news.refresh_from_db()
+    item.refresh_from_db()
+    assert news.description == original
+    assert json.loads(item.data)["description"] == original
