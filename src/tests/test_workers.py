@@ -13,14 +13,15 @@ from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
 
 from apps.accounts.admin import oidc_admin_site
-from apps.legacy.models import Category, News, ParsedItem, TelegramUser
+from apps.legacy.models import Category, News, ParsedItem, ParserMap, TelegramUser
 from apps.workers.bot import START_RESPONSE, handle_update
-from apps.workers.models import WorkerState
+from apps.workers.ingestion import parse_news
+from apps.workers.models import NewsFeedEntry, WorkerState
 from apps.workers.summary import create_daily_summary
 from apps.workers.tasks import notify_subscribers, poll_telegram, run_pipeline
 from apps.workers.telegram import TelegramAPIError, TelegramClient
 
-LEGACY_WORKER_TEST_MODELS = (Category, TelegramUser, ParsedItem, News)
+LEGACY_WORKER_TEST_MODELS = (Category, TelegramUser, ParserMap, ParsedItem, News)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -204,6 +205,27 @@ def test_pipeline_feature_gate_prevents_legacy_writes():
 
 
 @pytest.mark.django_db
+def test_news_ingestion_updates_the_feed_projection_with_the_archive():
+    ParserMap.objects.create(
+        host="example.test", link="https://example.test/news", map=json.dumps({"title": "", "link": ""}),
+        type=1, period=1, period_type="day", is_active=True,
+    )
+    item = {"title": "News in Spanish", "link": "https://example.test/es/news", "locale": "es"}
+    broken = {"title": "Invalid link", "link": "javascript:alert(1)", "locale": "es"}
+    with (
+        patch("apps.workers.ingestion.parser_for", return_value=SimpleNamespace(get_items=lambda: [item, broken])),
+        patch("apps.workers.ingestion.load_image"),
+    ):
+        assert parse_news() == 2
+
+    assert ParsedItem.objects.count() == 2
+    indexed = NewsFeedEntry.objects.get()
+    assert indexed.locale == "es"
+    assert indexed.card["url"] == item["link"]
+    assert json.loads(indexed.source.data) == item
+
+
+@pytest.mark.django_db
 def test_daily_summary_is_idempotent():
     created_date = date(2026, 8, 31)
     ParsedItem.objects.create(
@@ -218,3 +240,4 @@ def test_daily_summary_is_idempotent():
 
     assert generate.call_count == 1
     assert News.objects.filter(title=f"Підсумок новин за день {created_date}").count() == 1
+    assert NewsFeedEntry.objects.get().card["kind"] == "summary"

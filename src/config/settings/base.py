@@ -72,6 +72,9 @@ USE_TZ = True
 
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+BUGAGA_MARKDOWN_PROTOTYPE = os.getenv("BUGAGA_MARKDOWN_PROTOTYPE", "false").lower() in {"1", "true", "yes"}
+BUGAGA_CREPE_STATIC_DIR = os.getenv("BUGAGA_CREPE_STATIC_DIR")
+STATICFILES_DIRS = [("agromega", BUGAGA_CREPE_STATIC_DIR)] if BUGAGA_CREPE_STATIC_DIR else []
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 
 LOGIN_URL = "/oidc/login/"
@@ -92,6 +95,10 @@ TELEGRAM_POLL_INTERVAL_SECONDS = int(os.getenv("TELEGRAM_POLL_INTERVAL_SECONDS",
 SCHEDULER_INTERVAL = int(os.getenv("SCHEDULER_INTERVAL", "30"))
 BUGAGA_BOT_ENABLED = os.getenv("BUGAGA_BOT_ENABLED", "false").lower() in {"1", "true", "yes"}
 BUGAGA_SCHEDULER_ENABLED = os.getenv("BUGAGA_SCHEDULER_ENABLED", "false").lower() in {"1", "true", "yes"}
+BUGAGA_NEWS_HOSTS = frozenset(
+    host.strip().lower() for host in os.getenv("BUGAGA_NEWS_HOSTS", "agromega.in.ua").split(",") if host.strip()
+)
+BUGAGA_NEWS_DEFAULT_LOCALE = os.getenv("BUGAGA_NEWS_DEFAULT_LOCALE", "uk")
 BUGAGA_SUMMARY_TIME_ZONE = os.getenv("BUGAGA_SUMMARY_TIME_ZONE", "Europe/Kyiv")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_SUMMARY_MODEL = os.getenv("OPENAI_SUMMARY_MODEL", "gpt-4o")

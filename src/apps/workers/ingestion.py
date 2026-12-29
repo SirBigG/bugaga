@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from django.db import connection, transaction
 from django.utils import timezone
 
+from apps.api.feed import index_news_items
 from apps.legacy.models import Advert, AdvertParserMap, Link, ParsedItem, ParserMap
 
 from .images import load_image
@@ -41,7 +42,8 @@ def parse_news():
                     )
                 )
             if pending:
-                ParsedItem.objects.bulk_create(pending)
+                with transaction.atomic():
+                    index_news_items(ParsedItem.objects.bulk_create(pending))
                 created_count += len(pending)
         except Exception:
             logger.exception("News parser failed for %s", parser_map.host)

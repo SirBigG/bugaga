@@ -15,7 +15,8 @@ retired Flask/aiohttp/SQLAlchemy runtime and its standalone bot and scheduler ha
 
 The existing catalog data tables are represented by unmanaged Django models in `apps.legacy`; the name describes their
 database origin, not an active legacy runtime. Django migrations must only create Django auth, session, admin-log,
-content-type, local OIDC identity, worker-state, and Celery schedule tables.
+content-type, local OIDC identity, worker-state, and Celery schedule tables. The news feed index is
+rebuildable worker state in its own table. It leaves the unmanaged archive intact.
 
 ## Local checks
 
@@ -186,3 +187,61 @@ The service preserves the routes and response shapes consumed by `am-core`:
 
 The retired aiohttp registration/login API and the unauthenticated `/telegram/admin` endpoint are not part of the
 public API.
+
+## Editorial news cards
+
+`GET /news/feed` returns the ordered ParsedItem card projection for Core.
+`limit` accepts 1–100. The optional `locale` accepts `uk`, `en` or `es`.
+Unlabelled entries belong to `BUGAGA_NEWS_DEFAULT_LOCALE`. The index selects
+the newest entry for each canonical URL in the requested language before
+keyset pagination. Ties use the higher ParsedItem ID. URL keys strip fragments
+and default ports, preserve external query parameters and identify trusted
+summary aliases by their public path. Missing dates, unreadable items and
+unsafe links do not enter the index.
+
+Each response contains cards, an optional `next_cursor`, the timestamp
+`scanned_through` and an initial `start_cursor`. Cursors keep the requested
+locale, the initial timestamp cutoff and the highest indexed ID from the
+first request. Core can pin that starting position on a page with only its
+own cards. An optional timezone-aware ISO 8601 `cutoff` lets Core use the
+same time limit on both streams. A page without matching rows has no
+continuation. Legacy list, detail and sitemap endpoints still read the archive.
+
+For an existing database, apply `workers.0002_news_feed_index`, switch the
+parser and summary workers to the version that updates the index, then run
+`python manage.py index_news_feed` before serving the new endpoint. Use the same
+Django settings as the API. The command walks the existing archive in batches,
+can be rerun and marks the index ready only after the scan finishes. Until
+then this endpoint returns HTTP 503. If older workers wrote archive entries
+during a rollback, run the backfill again after switching them back. Keep the
+same trusted news hosts when backfilling and serving the index.
+
+`BUGAGA_NEWS_HOSTS` contains exact trusted hostnames for canonical summaries
+and sitemap links. Summary cards use the existing ParsedItem link to News.
+The detail reader sanitizes archived HTML at the response boundary. It retains
+the existing News rows and response keys.
+
+### Local Markdown preview
+
+Set `BUGAGA_MARKDOWN_PROTOTYPE=true` in development settings and open
+`/admin/legacy/news/markdown-preview/` with a staff session. To exercise Crepe,
+point `BUGAGA_CREPE_STATIC_DIR` at a local copy of the Core build output
+containing `j-rich-text.js`, `j-rich-text.css` and `design-system.css`.
+Rendering uses Bugaga's Python Markdown with tables and fenced code, followed
+by the same HTML sanitizer as the detail reader. The exact source is kept for
+the author in the existing Django session. The prototype performs no write
+to News or ParsedItem and requires no new database migration.
+
+For a future production integration, source requires an owner-approved storage
+contract and parity decisions for footnotes, AgroMega components, image
+uploads and the shared browser/server grammar. The existing editor and summary
+worker still use their current write workflow.
+
+### Дизайн-система
+
+The local prototype loads the same shared `ag-rich-text`, `ag-field`,
+`ag-btn`, `ag-prose` and `--ag-*` styles as Core. The source control and preview
+use visible labels, standard focus, and announced validation messages. Check
+the textarea, source toggle, preview and long table at a narrow viewport.
+The optional static asset directory is local to Bugaga, so it can render and
+preview while the Core service is unavailable.

@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 from transliterate import slugify
 
+from apps.api.feed import index_news_items
 from apps.legacy.models import News, ParsedItem
 
 logger = logging.getLogger(__name__)
@@ -82,5 +83,6 @@ def create_daily_summary(created_date=None):
             ":".join(str(value) for value in payload.values()).encode(),
             usedforsecurity=False,
         ).hexdigest()
-        ParsedItem.objects.create(data=json.dumps(payload), created=created, hash=payload_hash)
+        item = ParsedItem.objects.create(data=json.dumps(payload), created=created, hash=payload_hash)
+        index_news_items([item])
     return True
