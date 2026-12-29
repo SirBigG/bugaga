@@ -2,10 +2,13 @@ import json
 from datetime import datetime, timedelta
 
 import pytest
+from django.core.management import call_command
 from django.db import connection
 from django.utils import timezone
 
+from apps.api.feed import index_news_items
 from apps.legacy.models import Advert, Category, News, ParsedItem
+from apps.workers.models import NewsFeedEntry
 
 LEGACY_TEST_MODELS = (Category, ParsedItem, Advert, News)
 
@@ -118,6 +121,7 @@ def test_news_feed_cursor_filters_language_and_skips_malformed_items(client):
             "title": f"<b>News {index}</b>", "locale": language, "link": link,
         }), hash=f"hash-{index}", created=now)
     ParsedItem.objects.create(data="{invalid", hash="unknown", created=now)
+    call_command("index_news_feed")
     first = client.get("/news/feed", {"locale": "uk", "limit": 1})
     assert first.status_code == 200
     assert first.json()["items"][0]["title"] == "News 2"
@@ -131,26 +135,79 @@ def test_news_feed_cursor_filters_language_and_skips_malformed_items(client):
     assert len(client.get("/news").json()["items"]) == 5
 
 
-@pytest.mark.django_db
-def test_sparse_locale_feed_exposes_the_last_scanned_timestamp(client):
-    now = timezone.now().replace(microsecond=123456) - timedelta(seconds=2)
-    ParsedItem.objects.create(
-        data=json.dumps({"title": "English news", "locale": "en", "link": "https://example.test/older"}),
-        hash="older", created=now - timedelta(minutes=20),
+def _news(title, url, created, locale="uk"):
+    return ParsedItem(
+        data=json.dumps({"title": title, "locale": locale, "link": url}), hash=title, created=created,
     )
-    ParsedItem.objects.bulk_create([
-        ParsedItem(data="{}", hash=f"ignored-{index}", created=now - timedelta(minutes=index))
-        for index in range(20)
-    ])
 
-    first = client.get("/news/feed", {"locale": "en", "limit": 1}).json()
-    assert first["items"] == []
-    assert first["next_cursor"]
+
+@pytest.mark.django_db
+def test_sparse_locale_reads_only_eligible_entries(client, django_assert_max_num_queries):
+    now = timezone.now().replace(microsecond=123456) - timedelta(seconds=2)
+    ParsedItem.objects.bulk_create([
+        _news(f"Ukrainian {index}", f"https://example.test/uk/{index}", now)
+        for index in range(785)
+    ] + [
+        _news("Spanish newer", "https://example.test/es/head", now - timedelta(minutes=19), " Es "),
+        _news("Spanish older", "https://example.test/es/tail", now - timedelta(minutes=20), "es"),
+        _news("Invalid escaped URL", "https://example.test/" + chr(0xD800), now, "es"),
+    ])
+    assert client.get("/news/feed", {"locale": "es"}).status_code == 503
+    call_command("index_news_feed")
+    call_command("index_news_feed")
+    assert NewsFeedEntry.objects.count() == 787
+
+    with django_assert_max_num_queries(3):
+        first = client.get("/news/feed", {"locale": "es", "limit": 1}).json()
+    assert [card["title"] for card in first["items"]] == ["Spanish newer"]
     assert datetime.fromisoformat(first["scanned_through"]) == now - timedelta(minutes=19)
-    remaining = client.get("/news/feed", {"locale": "en", "limit": 1, "cursor": first["next_cursor"]}).json()
-    assert [card["title"] for card in remaining["items"]] == ["English news"]
+    remaining = client.get("/news/feed", {"locale": "es", "limit": 1, "cursor": first["next_cursor"]}).json()
+    assert [card["title"] for card in remaining["items"]] == ["Spanish older"]
     assert datetime.fromisoformat(remaining["items"][0]["published_at"]) == now - timedelta(minutes=20)
     assert remaining["next_cursor"] is None
+    exhausted = client.get("/news/feed", {"locale": "en"}).json()
+    assert exhausted["items"] == []
+    assert exhausted["next_cursor"] is None
+
+
+@pytest.mark.django_db
+def test_feed_deduplicates_before_keyset_and_preserves_a_snapshot(client):
+    now = timezone.now() - timedelta(minutes=1)
+    rows = ParsedItem.objects.bulk_create([
+        _news(f"Item {index}", f"https://example.test/{0 if index == 24 else index}", now)
+        for index in reversed(range(28))
+    ])
+    call_command("index_news_feed")
+    first = client.get("/news/feed", {"locale": "uk"}).json()
+    assert [card["title"] for card in first["items"]] == [f"Item {i}" for i in range(20)]
+
+    inserted = ParsedItem.objects.create(
+        data=json.dumps({"title": "New winner", "link": "https://example.test:443/22#new"}),
+        hash="new-snapshot", created=now,
+    )
+    index_news_items([inserted])
+    response = client.get("/news/feed", {"locale": "uk", "cursor": first["next_cursor"]}).json()
+    assert [card["title"] for card in response["items"]] == [f"Item {i}" for i in (20, 21, 22, 23, 25, 26, 27)]
+    assert response["next_cursor"] is None
+    assert client.get("/news/feed", {"locale": "uk"}).json()["items"][0]["title"] == "New winner"
+    reset = client.get("/news/feed", {"locale": "uk", "cursor": first["start_cursor"]}).json()
+    assert reset["items"] == first["items"]
+    assert rows[-1].pk == int(first["items"][0]["id"].split(":")[1])
+
+
+@pytest.mark.django_db
+def test_summary_duplicates_collapse_across_trusted_aliases(client, settings):
+    settings.BUGAGA_NEWS_HOSTS = ("agromega.in.ua", "www.agromega.in.ua")
+    now = timezone.now() - timedelta(minutes=1)
+    ParsedItem.objects.bulk_create([
+        _news("Older alias", "https://www.agromega.in.ua/news/pidsumok-63.html?source=old", now),
+        _news("Canonical summary", "https://agromega.in.ua/news/pidsumok-63.html", now),
+        _news("External same path", "https://elsewhere.test/news/pidsumok-63.html", now),
+    ])
+    call_command("index_news_feed")
+    result = client.get("/news/feed").json()
+    assert [card["title"] for card in result["items"]] == ["External same path", "Canonical summary"]
+    assert result["next_cursor"] is None
 
 
 @pytest.mark.django_db
@@ -206,6 +263,7 @@ def test_archived_comments_keep_surrounding_text_in_detail_and_feed(client):
     assert detail.status_code == 200
     assert detail.json()["description"] == expected
     assert clean_news_html(expected) == expected
+    call_command("index_news_feed")
     feed = client.get("/news/feed")
     assert feed.status_code == 200
     assert feed.json()["items"][0]["description"] == "А Весна! 2026 рік"

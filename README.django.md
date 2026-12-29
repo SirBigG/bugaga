@@ -15,7 +15,8 @@ retired Flask/aiohttp/SQLAlchemy runtime and its standalone bot and scheduler ha
 
 The existing catalog data tables are represented by unmanaged Django models in `apps.legacy`; the name describes their
 database origin, not an active legacy runtime. Django migrations must only create Django auth, session, admin-log,
-content-type, local OIDC identity, worker-state, and Celery schedule tables.
+content-type, local OIDC identity, worker-state, and Celery schedule tables. The news feed index is
+rebuildable worker state in its own table. It leaves the unmanaged archive intact.
 
 ## Local checks
 
@@ -191,15 +192,29 @@ public API.
 
 `GET /news/feed` returns the ordered ParsedItem card projection for Core.
 `limit` accepts 1–100. The optional `locale` accepts `uk`, `en` or `es`.
-Unlabelled entries belong to `BUGAGA_NEWS_DEFAULT_LOCALE`. A card includes an
-ISO 8601 timestamp with database precision, its stable `parsed:<id>`, locale, kind, title, plain-text
-description, URL, optional photo and its own resume cursor. `next_cursor`
-continues from the last scanned row, whose timestamp is returned in
-`scanned_through`. A bounded scan may return an empty page with a continuation
-when it scanned rows in other languages. Core can use the timestamp to keep
-its own cards in order with unread Bugaga rows. Invalid JSON, absent dates, missing titles
-and unsafe links are skipped. The legacy list keeps its date format and page
-links.
+Unlabelled entries belong to `BUGAGA_NEWS_DEFAULT_LOCALE`. The index selects
+the newest entry for each canonical URL in the requested language before
+keyset pagination. Ties use the higher ParsedItem ID. URL keys strip fragments
+and default ports, preserve external query parameters and identify trusted
+summary aliases by their public path. Missing dates, unreadable items and
+unsafe links do not enter the index.
+
+Each response contains cards, an optional `next_cursor`, the timestamp
+`scanned_through` and an initial `start_cursor`. Cursors keep the requested
+locale, the initial timestamp cutoff and the highest indexed ID from the
+first request. Core can pin that starting position on a page with only its
+own cards. An optional timezone-aware ISO 8601 `cutoff` lets Core use the
+same time limit on both streams. A page without matching rows has no
+continuation. Legacy list, detail and sitemap endpoints still read the archive.
+
+For an existing database, apply `workers.0002_news_feed_index`, switch the
+parser and summary workers to the version that updates the index, then run
+`python manage.py index_news_feed` before serving the new endpoint. Use the same
+Django settings as the API. The command walks the existing archive in batches,
+can be rerun and marks the index ready only after the scan finishes. Until
+then this endpoint returns HTTP 503. If older workers wrote archive entries
+during a rollback, run the backfill again after switching them back. Keep the
+same trusted news hosts when backfilling and serving the index.
 
 `BUGAGA_NEWS_HOSTS` contains exact trusted hostnames for canonical summaries
 and sitemap links. Summary cards use the existing ParsedItem link to News.
