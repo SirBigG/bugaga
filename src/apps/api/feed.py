@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from typing import Annotated
 from urllib.parse import urlsplit, urlunsplit
 
 from django.conf import settings
@@ -10,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 from ninja import Schema
 from ninja.errors import HttpError
+from pydantic import PlainSerializer
 
 from apps.legacy.models import ParsedItem
 
@@ -17,13 +19,16 @@ from .news_markup import plain_text
 
 LOCALES = {"uk", "en", "es"}
 CURSOR_SALT = "bugaga.news.feed.v1"
+# Preserve the database precision across the JSON boundary so Core can
+# compare the scan boundary and publication timestamps without false ties.
+FeedTimestamp = Annotated[datetime, PlainSerializer(datetime.isoformat, return_type=str)]
 SUMMARY_PATH = re.compile(r"/news/[^/]+-[0-9]+\.html\Z")
 
 
 class FeedCard(Schema):
     id: str
     kind: str
-    published_at: datetime
+    published_at: FeedTimestamp
     locale: str | None
     title: str
     description: str
@@ -35,6 +40,7 @@ class FeedCard(Schema):
 class FeedPage(Schema):
     items: list[FeedCard]
     next_cursor: str | None
+    scanned_through: FeedTimestamp | None
 
 
 def web_url(value):
@@ -124,4 +130,8 @@ def news_cards(decode_json, *, locale, cursor, limit):
         })
         if len(items) == limit:
             break
-    return {"items": items, "next_cursor": position if scanned < len(rows) else None}
+    return {
+        "items": items,
+        "next_cursor": position if scanned < len(rows) else None,
+        "scanned_through": rows[scanned - 1].created if scanned else None,
+    }

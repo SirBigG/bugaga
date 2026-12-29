@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from django.db import connection
@@ -132,6 +132,28 @@ def test_news_feed_cursor_filters_language_and_skips_malformed_items(client):
 
 
 @pytest.mark.django_db
+def test_sparse_locale_feed_exposes_the_last_scanned_timestamp(client):
+    now = timezone.now().replace(microsecond=123456) - timedelta(seconds=2)
+    ParsedItem.objects.create(
+        data=json.dumps({"title": "English news", "locale": "en", "link": "https://example.test/older"}),
+        hash="older", created=now - timedelta(minutes=20),
+    )
+    ParsedItem.objects.bulk_create([
+        ParsedItem(data="{}", hash=f"ignored-{index}", created=now - timedelta(minutes=index))
+        for index in range(20)
+    ])
+
+    first = client.get("/news/feed", {"locale": "en", "limit": 1}).json()
+    assert first["items"] == []
+    assert first["next_cursor"]
+    assert datetime.fromisoformat(first["scanned_through"]) == now - timedelta(minutes=19)
+    remaining = client.get("/news/feed", {"locale": "en", "limit": 1, "cursor": first["next_cursor"]}).json()
+    assert [card["title"] for card in remaining["items"]] == ["English news"]
+    assert datetime.fromisoformat(remaining["items"][0]["published_at"]) == now - timedelta(minutes=20)
+    assert remaining["next_cursor"] is None
+
+
+@pytest.mark.django_db
 def test_legacy_html_is_cleaned_at_read_without_rewriting_the_archive(client):
     original = '<p onclick="oops()">Текст <a href="javascript:bad()">деталі</a></p><script>unexpected</script>'
     news = News.objects.create(title="Архів", description=original, created=timezone.now())
@@ -139,6 +161,14 @@ def test_legacy_html_is_cleaned_at_read_without_rewriting_the_archive(client):
     assert result["description"] == "<p>Текст <a>деталі</a></p>"
     news.refresh_from_db()
     assert news.description == original
+
+
+@pytest.mark.django_db
+def test_archived_headings_and_relative_links_survive_detail_projection(client):
+    original = '<h1>Огляд</h1><h6>Деталі</h6><a href="part.html">Джерело</a><img src="photo.webp" alt="Фото">'
+    news = News.objects.create(title="Архів", description=original, created=timezone.now())
+    result = client.get(f"/news/{news.pk}").json()
+    assert result["description"] == original
 
 
 @pytest.mark.django_db

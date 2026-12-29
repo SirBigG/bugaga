@@ -192,9 +192,12 @@ public API.
 `GET /news/feed` returns the ordered ParsedItem card projection for Core.
 `limit` accepts 1–100. The optional `locale` accepts `uk`, `en` or `es`.
 Unlabelled entries belong to `BUGAGA_NEWS_DEFAULT_LOCALE`. A card includes an
-ISO 8601 timestamp, its stable `parsed:<id>`, locale, kind, title, plain-text
+ISO 8601 timestamp with database precision, its stable `parsed:<id>`, locale, kind, title, plain-text
 description, URL, optional photo and its own resume cursor. `next_cursor`
-continues from the last scanned row. Invalid JSON, absent dates, missing titles
+continues from the last scanned row, whose timestamp is returned in
+`scanned_through`. A bounded scan may return an empty page with a continuation
+when it scanned rows in other languages. Core can use the timestamp to keep
+its own cards in order with unread Bugaga rows. Invalid JSON, absent dates, missing titles
 and unsafe links are skipped. The legacy list keeps its date format and page
 links.
 

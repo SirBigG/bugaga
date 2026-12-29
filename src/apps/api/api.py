@@ -2,6 +2,8 @@ import json
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 from ninja import NinjaAPI
 from ninja.errors import HttpError
@@ -74,7 +76,10 @@ def news_list(request, page: int = 1):
 @api.get("/news/sitemap", tags=["public"])
 def news_sitemap(request):
     items = []
-    for row in ParsedItem.objects.filter(data__contains="https://agromega.in.ua").order_by("-created"):
+    hosts = Q(pk__in=[])
+    for hostname in settings.BUGAGA_NEWS_HOSTS:
+        hosts |= Q(data__icontains=hostname)
+    for row in ParsedItem.objects.filter(hosts).order_by("-created"):
         data = _json_object(row.data)
         if is_internal_url(web_url(data.get("link"))):
             items.append({"loc": data["link"], "lastmod": row.created.isoformat() if row.created else ""})

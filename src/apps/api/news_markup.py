@@ -7,7 +7,7 @@ from lxml import etree, html
 
 TAGS = {
     "a", "abbr", "b", "blockquote", "br", "caption", "code", "dd", "div", "dl", "dt", "em",
-    "figure", "figcaption", "h2", "h3", "h4", "h5", "hr", "i", "img", "li", "ol", "p", "pre",
+    "figure", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "i", "img", "li", "ol", "p", "pre",
     "s", "small", "span", "strong", "sub", "sup", "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
 }
 DROP = {"script", "style", "object", "iframe", "svg", "math", "template"}
@@ -32,10 +32,10 @@ def _safe_url(value, *, image=False):
         return False
     try:
         parts = urlsplit(value)
-        if parts.username or parts.password:
+        if parts.username is not None or parts.password is not None:
             return False
         if not parts.scheme:
-            return value.startswith("/") or (not image and value.startswith("#"))
+            return bool(parts.path) or (not image and bool(parts.fragment))
         if parts.scheme in {"http", "https"}:
             return bool(parts.hostname)
         return not image and parts.scheme == "mailto"
